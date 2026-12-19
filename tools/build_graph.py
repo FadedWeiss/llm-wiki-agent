@@ -32,7 +32,7 @@ from datetime import date
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from tools._utils import (
     REPO_ROOT, WIKI_DIR, GRAPH_DIR, LOG_FILE, SCHEMA_FILE,
-    read_file, call_llm, sha256, all_wiki_pages, extract_wikilinks, append_log,
+    read_file, call_llm, sha256, all_wiki_pages, extract_wikilinks, append_log, known_names,
 )
 
 try:
@@ -378,7 +378,7 @@ def find_phantom_hubs(pages: list[Path], min_refs: int = 2) -> list[dict]:
     Returns list of dicts with 'name', 'ref_count', and 'referenced_by' keys,
     sorted by ref_count descending.
     """
-    existing_stems = {p.stem.lower() for p in pages}
+    existing_stems = known_names(pages)
     # Count how many distinct pages reference each missing target
     refs: dict[str, set[str]] = {}  # target_name -> set of source page_ids
     for p in pages:
@@ -386,7 +386,7 @@ def find_phantom_hubs(pages: list[Path], min_refs: int = 2) -> list[dict]:
         links = extract_wikilinks(content)
         src = page_id(p)
         for link in links:
-            if link.lower() not in existing_stems:
+            if link.casefold() not in existing_stems:
                 refs.setdefault(link, set()).add(src)
 
     phantoms = [
@@ -585,8 +585,8 @@ COMMUNITY_COLORS = [
 
 def render_html(nodes: list[dict], edges: list[dict]) -> str:
     """Generate self-contained vis.js HTML with interactive filtering."""
-    nodes_json = json.dumps(nodes, indent=2, ensure_ascii=False)
-    edges_json = json.dumps(edges, indent=2, ensure_ascii=False)
+    nodes_json = json.dumps(nodes, indent=2, ensure_ascii=False).replace("<", r"\u003c")
+    edges_json = json.dumps(edges, indent=2, ensure_ascii=False).replace("<", r"\u003c")
 
     legend_items = "".join(
         f'<span style="background:{color};padding:3px 8px;margin:2px;border-radius:3px;font-size:12px">{t}</span>'
@@ -862,7 +862,7 @@ function renderMarkdown(markdown) {{
       continue;
     }}
 
-    const headingMatch = trimmed.match(/^(#{1,6})\\s+(.+)$/);
+    const headingMatch = trimmed.match(/^(#{{1,6}})\\s+(.+)$/);
     if (headingMatch) {{
       flushParagraph();
       flushList();

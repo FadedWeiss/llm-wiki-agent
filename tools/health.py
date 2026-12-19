@@ -29,11 +29,13 @@ import json
 import argparse
 from pathlib import Path
 from datetime import date
-from urllib.parse import unquote
 
 # Bootstrap shared utilities
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from tools._utils import REPO_ROOT, WIKI_DIR, INDEX_FILE, LOG_FILE, read_file, all_wiki_pages
+from tools._utils import (
+    REPO_ROOT, WIKI_DIR, INDEX_FILE, LOG_FILE, read_file, all_wiki_pages, index_entries,
+    require_editable,
+)
 
 # Minimum content length (excluding frontmatter) to not be considered a stub
 STUB_THRESHOLD_CHARS = 100
@@ -71,15 +73,6 @@ def check_empty_files(pages: list[Path], threshold: int = STUB_THRESHOLD_CHARS) 
 
 # ── Check: Index sync ───────────────────────────────────────────────
 
-def _parse_index_links(index_content: str) -> set[str]:
-    """Extract markdown link targets from index.md.
-
-    Matches patterns like: [Title](sources/slug.md)
-    Returns set of decoded relative paths (e.g. 'sources/slug.md').
-    """
-    return {unquote(link) for link in re.findall(r'\[.*?\]\(([^)]+\.md)\)', index_content)}
-
-
 def check_index_sync(pages: list[Path]) -> dict:
     """Compare wiki/index.md entries against actual files on disk.
 
@@ -90,7 +83,7 @@ def check_index_sync(pages: list[Path]) -> dict:
         }
     """
     index_content = read_file(INDEX_FILE)
-    index_links = _parse_index_links(index_content)
+    index_links = {href for _, href in index_entries(index_content, pages)}
 
     # Normalize index links to absolute paths for comparison
     # overview.md is listed under ## Overview, not in the per-type sections.
@@ -165,11 +158,8 @@ def check_log_coverage(pages: list[Path]) -> list[dict]:
     logged_titles = _parse_log_entries(log_content)
 
     source_dir = WIKI_DIR / "sources"
-    if not source_dir.exists():
-        return []
-
     missing = []
-    for p in sorted(source_dir.glob("*.md")):
+    for p in sorted(p for p in pages if p.parent == source_dir):
         # Try matching by slug (filename without .md) or by frontmatter title
         slug = p.stem.lower().replace("-", " ").replace("_", " ")
 
@@ -285,5 +275,6 @@ if __name__ == "__main__":
 
         if args.save:
             report_path = WIKI_DIR / "health-report.md"
+            require_editable(report_path)
             report_path.write_text(report, encoding="utf-8")
             print(f"\nSaved: {report_path.relative_to(REPO_ROOT)}")

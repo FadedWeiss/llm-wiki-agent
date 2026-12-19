@@ -1,5 +1,7 @@
 # LLM Wiki Agent — Schema & Workflow Instructions
 
+游戏设计分支默认用简体中文。对游戏资料的入库、预演、查询和复核，先读 `docs/game-design.md`，以该流程为准。使用当前实验库的 `raw/` 与 `wiki/`。下方通用流程供其他领域使用。
+
 This wiki is maintained entirely by Gemini CLI. No API key or Python scripts needed — just open this repo with `gemini` and talk to it.
 
 ## How to Use

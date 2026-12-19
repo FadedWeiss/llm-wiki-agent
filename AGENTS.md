@@ -1,5 +1,9 @@
 # LLM Wiki Agent — Schema & Workflow Instructions
 
+## 游戏设计分支（优先执行）
+
+用简体中文回答。本分支的游戏策划、玩法笔记和未指定领域的「入库 / ingest、预演、查询、复核」先读并执行 [游戏设计工作流](docs/game-design.md)。在用户指定的实验库中工作，以含 `raw/` 和 `wiki/` 的工作目录为准，不能沿工具软链接切回代码仓库写数据。这个工作流优先于下方通用的单篇摘要、自动建实体、命名和保存建议。其他领域保留通用流程。
+
 This wiki is maintained entirely by your coding agent. No API key or Python scripts needed — just open this repo in Codex, OpenCode, or any agent that reads this file, and talk to it.
 
 ## How to Use

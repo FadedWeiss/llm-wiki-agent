@@ -1,5 +1,7 @@
 Build the LLM Wiki knowledge graph.
 
+游戏设计库按 `docs/game-design.md` 执行。默认只在当前实验库运行 `python3 -B tools/build_graph.py --no-infer`，跳过下面的外部推理和自动打开操作。
+
 Usage: /wiki-graph
 
 First try running: python tools/build_graph.py --open

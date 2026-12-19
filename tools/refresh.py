@@ -11,6 +11,7 @@ Compares raw document hashes against stored hashes to detect changes.
 Re-ingests changed documents to update wiki/sources/ pages with accurate facts.
 """
 
+import hashlib
 import sys
 import json
 import re
@@ -19,7 +20,7 @@ from datetime import date
 
 # Bootstrap shared utilities
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from tools._utils import REPO_ROOT, WIKI_DIR, RAW_DIR, GRAPH_DIR, read_file, sha256
+from tools._utils import REPO_ROOT, WIKI_DIR, RAW_DIR, GRAPH_DIR, read_file, sha256, is_protected
 
 SOURCES_DIR = WIKI_DIR / "sources"
 REFRESH_CACHE = GRAPH_DIR / ".refresh_cache.json"
@@ -68,9 +69,16 @@ def find_stale_sources(force: bool = False) -> list[tuple[Path, Path]]:
             if not raw_path.exists():
                 continue
 
-        raw_content = read_file(raw_path)
-        current_hash = sha256(raw_content, truncate=16)
-        cached_hash = cache.get(str(raw_path))
+        if not raw_path.is_file() or not raw_path.resolve().is_relative_to(RAW_DIR.resolve()):
+            continue
+        # Game design sources record the exact raw bytes, including CRLF.
+        fingerprint = re.search(r'^source_sha256:\s*"?([a-f0-9]{64})"?\s*$', content, re.M)
+        if fingerprint:
+            current_hash = hashlib.sha256(raw_path.read_bytes()).hexdigest()
+            cached_hash = fingerprint[1]
+        else:
+            cached_hash = cache.get(str(raw_path))
+            current_hash = sha256(read_file(raw_path), truncate=16 if len(cached_hash or "") == 16 else 0)
 
         if force or cached_hash != current_hash:
             stale.append((wiki_page, raw_path))
@@ -80,6 +88,12 @@ def find_stale_sources(force: bool = False) -> list[tuple[Path, Path]]:
 
 def refresh_page(wiki_page: Path, raw_path: Path) -> bool:
     """Re-ingest a single source document."""
+    if not raw_path.resolve().is_relative_to(RAW_DIR.resolve()):
+        raise ValueError(f"Source outside raw: {raw_path}")
+    content = read_file(wiki_page)
+    if is_protected(content) or re.search(r"^source_sha256:", content, re.M):
+        print(f"保留 {wiki_page.name}。用 tools/check.py --plan 查看依赖，在对话中复核并入库。")
+        return False
     try:
         from tools.ingest import ingest
         print(f"\n{'='*60}")
@@ -106,7 +120,7 @@ def main():
         wiki_page = WIKI_DIR / args.page
         if not wiki_page.suffix:
             wiki_page = wiki_page.with_suffix(".md")
-        if not wiki_page.exists():
+        if not wiki_page.is_file() or not wiki_page.resolve().is_relative_to(SOURCES_DIR.resolve()):
             print(f"Page not found: {wiki_page}")
             sys.exit(1)
         content = read_file(wiki_page)
@@ -117,7 +131,7 @@ def main():
         raw_path = REPO_ROOT / source_file
         if not raw_path.exists():
             raw_path = RAW_DIR / source_file
-        if not raw_path.exists():
+        if not raw_path.is_file() or not raw_path.resolve().is_relative_to(RAW_DIR.resolve()):
             print(f"Raw document not found: {source_file}")
             sys.exit(1)
         stale = [(wiki_page, raw_path)]
@@ -149,7 +163,8 @@ def main():
         else:
             failed += 1
 
-    save_refresh_cache(cache)
+    if refreshed:
+        save_refresh_cache(cache)
 
     print(f"\n{'='*60}")
     print(f"  Refresh complete: {refreshed} updated, {failed} failed")

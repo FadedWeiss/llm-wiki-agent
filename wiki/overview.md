@@ -1,17 +1,13 @@
 ---
-title: "Overview"
+title: "游戏设计总览"
 type: synthesis
 tags: []
 sources: []
 last_updated: ""
 ---
 
-# Overview
+# 游戏设计总览
 
-*This page is maintained by the LLM. It is updated on every ingest to reflect the current synthesis across all sources.*
+把设计笔记放入本实验库的 `raw/`，在同一目录打开编程助手，先说「预演入库 raw/」。预演可检查原文、案例选择和比较问题，不写入页面。
 
-No sources ingested yet. Add your first source with:
-
-```bash
-python tools/ingest.py raw/your-source.md
-```
+准备好后说「入库 raw/，从目标体验反推玩家的选择，比较跨案例规则并检验反例」。入库后从这里查看主要发现、未定规则和可验证的设计假设，也可以在 [[index|索引]] 查找具体概念。

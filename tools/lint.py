@@ -29,38 +29,27 @@ from datetime import date
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from tools._utils import (
     REPO_ROOT, WIKI_DIR, GRAPH_DIR, LOG_FILE, SCHEMA_FILE,
-    read_file, call_llm, all_wiki_pages, extract_wikilinks, append_log,
+    read_file, call_llm, all_wiki_pages, extract_wikilinks, append_log, write_file, known_names,
 )
 
 GRAPH_JSON = GRAPH_DIR / "graph.json"
 
 
-def page_name_to_path(name: str) -> list[Path]:
-    """Try to resolve a [[WikiLink]] to a file path."""
-    candidates = []
-    for p in all_wiki_pages():
-        if p.stem.lower() == name.lower() or p.stem == name:
-            candidates.append(p)
-    return candidates
-
-
 def find_orphans(pages: list[Path]) -> list[Path]:
-    inbound = defaultdict(int)
+    inbound = set()
     for p in pages:
-        content = read_file(p)
-        for link in extract_wikilinks(content):
-            resolved = page_name_to_path(link)
-            for r in resolved:
-                inbound[r] += 1
-    return [p for p in pages if inbound[p] == 0 and p != WIKI_DIR / "overview.md"]
+        inbound.update(link.casefold() for link in extract_wikilinks(read_file(p))
+                       if link.casefold() != p.stem.casefold())
+    return [p for p in pages if p.stem.casefold() not in inbound and p != WIKI_DIR / "overview.md"]
 
 
 def find_broken_links(pages: list[Path]) -> list[tuple[Path, str]]:
     broken = []
+    existing = known_names(pages)
     for p in pages:
         content = read_file(p)
-        for link in extract_wikilinks(content):
-            if not page_name_to_path(link):
+        for link in extract_wikilinks(content, unique=True):
+            if link.casefold() not in existing:
                 broken.append((p, link))
     return broken
 
@@ -68,12 +57,12 @@ def find_broken_links(pages: list[Path]) -> list[tuple[Path, str]]:
 def find_missing_entities(pages: list[Path]) -> list[str]:
     """Find entity-like names mentioned in 3+ pages but lacking their own page."""
     mention_counts: dict[str, int] = defaultdict(int)
-    existing_pages = {p.stem.lower() for p in pages}
+    existing_pages = known_names(pages)
     for p in pages:
         content = read_file(p)
-        links = extract_wikilinks(content)
+        links = extract_wikilinks(content, unique=True)
         for link in links:
-            if link.lower() not in existing_pages:
+            if link.casefold() not in existing_pages:
                 mention_counts[link] += 1
     return [name for name, count in mention_counts.items() if count >= 3]
 
@@ -412,7 +401,7 @@ if __name__ == "__main__":
 
     if args.save and report:
         report_path = WIKI_DIR / "lint-report.md"
-        report_path.write_text(report, encoding="utf-8")
+        write_file(report_path, report)
         print(f"\nSaved: {report_path.relative_to(REPO_ROOT)}")
 
     today = date.today().isoformat()

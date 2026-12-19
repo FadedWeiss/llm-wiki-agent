@@ -1,5 +1,7 @@
 Query the LLM Wiki and synthesize an answer.
 
+游戏设计资料按 `docs/game-design.md` 查询，引用来源规则编号。只有用户要求保存时才写入。
+
 Usage: /wiki-query $ARGUMENTS
 
 $ARGUMENTS is the question to answer, e.g. `What are the main themes across all sources?`

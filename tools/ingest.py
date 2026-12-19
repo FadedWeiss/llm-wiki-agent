@@ -27,10 +27,7 @@ The LLM reads the source, extracts knowledge, and updates the wiki:
 import sys
 import json
 import re
-import shutil
-import tempfile
 from pathlib import Path
-from collections import defaultdict
 from datetime import date
 
 # Bootstrap shared utilities
@@ -38,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from tools._utils import (
     REPO_ROOT, WIKI_DIR, INDEX_FILE, OVERVIEW_FILE, LOG_FILE, SCHEMA_FILE,
     read_file, write_file, call_llm, sha256, extract_wikilinks, all_wiki_pages, append_log,
+    index_entries, known_names, require_editable,
 )
 
 # File extensions that can be auto-converted to markdown via markitdown.
@@ -107,46 +105,35 @@ def validate_ingest(changed_pages: list[str] | None = None) -> dict:
 
     Returns dict with 'broken_links' and 'unindexed' lists.
     """
-    existing_pages = {p.stem.lower() for p in all_wiki_pages()}
-    index_content = read_file(INDEX_FILE).lower()
+    pages = all_wiki_pages()
+    existing_pages = known_names(pages)
+    indexed = {href for _, href in index_entries(read_file(INDEX_FILE), pages)}
 
     # Determine which pages to scan for broken links
     if changed_pages:
         scan_paths = [WIKI_DIR / p for p in changed_pages if (WIKI_DIR / p).exists()]
     else:
-        scan_paths = [p for p in WIKI_DIR.rglob("*.md")
-                      if p.name not in ("index.md", "log.md", "lint-report.md")]
+        scan_paths = pages
 
     # Check 1: Broken wikilinks
     broken_links = []
     for page_path in scan_paths:
         content = read_file(page_path)
         rel = str(page_path.relative_to(WIKI_DIR))
-        for link in extract_wikilinks(content):
-            # Normalize: strip paths, check stem only
-            link_stem = Path(link).stem.lower() if '/' in link else link.lower()
-            if link_stem not in existing_pages:
+        for link in extract_wikilinks(content, unique=True):
+            if link.casefold() not in existing_pages:
                 broken_links.append((rel, link))
 
-    # Check 2: Unindexed pages (only check changed pages)
-    unindexed = []
-    for p in (changed_pages or []):
-        page_path = WIKI_DIR / p
-        if page_path.exists():
-            # Check if the page filename appears in index.md
-            stem = page_path.stem.lower()
-            if stem not in index_content and p not in ("log.md", "overview.md"):
-                unindexed.append(p)
+    unindexed = [
+        p.relative_to(WIKI_DIR).as_posix() for p in scan_paths
+        if p in pages and p != OVERVIEW_FILE and p.relative_to(WIKI_DIR).as_posix() not in indexed
+    ]
 
     return {"broken_links": broken_links, "unindexed": unindexed}
 
 
-def convert_to_md(source: Path) -> Path:
-    """Convert a non-markdown file to .md using markitdown.
-
-    Returns the path to the converted .md file (placed next to the original
-    with a .md extension, or in a temp location if the source dir is read-only).
-    """
+def convert_to_md(source: Path) -> str:
+    """Convert in memory so a same-named Markdown original cannot be overwritten."""
     try:
         from markitdown import MarkItDown
     except ImportError:
@@ -161,18 +148,7 @@ def convert_to_md(source: Path) -> Path:
         print(f"Error: failed to convert '{source.name}': {e}")
         sys.exit(1)
 
-    # Write converted output next to source as <name>.md
-    output = source.with_suffix(".md")
-    try:
-        output.write_text(result.text_content, encoding="utf-8")
-    except OSError:
-        # Fallback: source directory may be read-only
-        tmp = Path(tempfile.mkdtemp()) / f"{source.stem}.md"
-        tmp.write_text(result.text_content, encoding="utf-8")
-        output = tmp
-
-    print(f"  ✓ Converted {source.name} → {output.name}")
-    return output
+    return result.text_content
 
 
 def ingest(source_path: str, auto_convert: bool = True):
@@ -182,7 +158,6 @@ def ingest(source_path: str, auto_convert: bool = True):
         sys.exit(1)
 
     # Auto-convert non-markdown files
-    converted_path = None
     if source.suffix.lower() != ".md":
         if not auto_convert:
             print(f"  Skipping non-.md file (--no-convert): {source.name}")
@@ -192,10 +167,9 @@ def ingest(source_path: str, auto_convert: bool = True):
             print(f"       Supported: {', '.join(sorted(ALL_SUPPORTED_EXTENSIONS))}")
             return
         print(f"  Converting {source.name} to markdown...")
-        converted_path = convert_to_md(source)
-        source = converted_path
-
-    source_content = source.read_text(encoding="utf-8")
+        source_content = convert_to_md(source)
+    else:
+        source_content = source.read_text(encoding="utf-8")
     source_hash = sha256(source_content, truncate=16)
     today = date.today().isoformat()
 
@@ -243,12 +217,17 @@ Return ONLY a valid JSON object with these fields (no markdown fences, no prose 
         data = parse_json_from_response(raw)
     except (ValueError, json.JSONDecodeError) as e:
         print(f"Error parsing API response: {e}")
-        print("Raw response saved to /tmp/ingest_debug.txt")
-        Path("/tmp/ingest_debug.txt").write_text(raw)
         sys.exit(1)
 
-    # Write source page
+    # Check the entire write set before replacing any existing page.
     slug = data["slug"]
+    destinations = [WIKI_DIR / "sources" / f"{slug}.md", INDEX_FILE, LOG_FILE]
+    destinations.extend(WIKI_DIR / p["path"] for p in data.get("entity_pages", []) + data.get("concept_pages", []))
+    if data.get("overview_update"):
+        destinations.append(OVERVIEW_FILE)
+    for path in destinations:
+        require_editable(path)
+
     write_file(WIKI_DIR / "sources" / f"{slug}.md", data["source_page"])
 
     # Write entity pages
@@ -330,13 +309,7 @@ if __name__ == "__main__":
         else:
             print("No broken wikilinks found.")
         print()
-        index_content = read_file(INDEX_FILE).lower()
-        unindexed_all = []
-        for p in WIKI_DIR.rglob("*.md"):
-            if p.name in ("index.md", "log.md", "lint-report.md", "overview.md"):
-                continue
-            if p.stem.lower() not in index_content:
-                unindexed_all.append(str(p.relative_to(WIKI_DIR)))
+        unindexed_all = result["unindexed"]
         if unindexed_all:
             print(f"Pages not in index.md: {len(unindexed_all)}")
             for up in unindexed_all[:20]:
@@ -345,7 +318,7 @@ if __name__ == "__main__":
                 print(f"  ... and {len(unindexed_all) - 20} more")
         else:
             print("All pages are indexed.")
-        sys.exit(0)
+        sys.exit(int(bool(unindexed_all or result["broken_links"])))
 
     # Parse flags
     no_convert = "--no-convert" in sys.argv

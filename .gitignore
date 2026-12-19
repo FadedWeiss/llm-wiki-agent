@@ -7,3 +7,11 @@ __pycache__/
 .venv/
 venv/
 env/
+
+# Private local inputs and generated graph data.
+/raw/*
+!/raw/.gitkeep
+/graph/*
+!/graph/.gitkeep
+.obsidian/
+.DS_Store

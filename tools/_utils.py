@@ -12,9 +12,11 @@ import os
 import re
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 # ── Paths ──────────────────────────────────────────────────────────────
 
+# Keep the invocation path. An experimental wiki may link only its tools/ here.
 REPO_ROOT = Path(__file__).parent.parent
 WIKI_DIR = REPO_ROOT / "wiki"
 RAW_DIR = REPO_ROOT / "raw"
@@ -25,7 +27,7 @@ GRAPH_DIR = REPO_ROOT / "graph"
 SCHEMA_FILE = REPO_ROOT / "CLAUDE.md"
 
 # Default metadata files to exclude from wiki page listings.
-_META_EXCLUDE = {"index.md", "log.md", "lint-report.md"}
+_META_EXCLUDE = {"index.md", "log.md", "lint-report.md", "health-report.md"}
 
 
 # ── File I/O ───────────────────────────────────────────────────────────
@@ -35,8 +37,24 @@ def read_file(path: Path) -> str:
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
+def is_protected(content: str) -> bool:
+    """Keep reviewed pages and explicitly marked manual edits intact."""
+    header = re.match(r"\A\ufeff?---\n(.*?)\n---(?:\n|$)", content, re.S)
+    return "<!-- manual -->" in content or bool(
+        header and re.search(r"^reviewed:\s*true\s*(?:#.*)?$", header[1], re.M | re.I)
+    )
+
+
+def require_editable(path: Path):
+    if not path.resolve().is_relative_to(WIKI_DIR.resolve()):
+        raise ValueError(f"Page outside wiki: {path}")
+    if is_protected(read_file(path)):
+        raise PermissionError(f"受保护的页面 {path.name}，请另写修订提案")
+
+
 def write_file(path: Path, content: str):
     """Write UTF-8 content to file, creating parent directories as needed."""
+    require_editable(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
     print(f"  wrote: {path.relative_to(REPO_ROOT)}")
@@ -82,8 +100,7 @@ def call_llm(
 def sha256(text: str, truncate: int = 0) -> str:
     """SHA-256 hex digest of *text*, optionally truncated to *truncate* chars.
 
-    Default is the full 64-char hash.  Pass truncate=16 for the short form
-    used by ingest.py and refresh.py.
+    Default is the full 64-char hash. Pass truncate=16 for a display prefix.
     """
     h = hashlib.sha256(text.encode()).hexdigest()
     return h[:truncate] if truncate else h
@@ -91,14 +108,34 @@ def sha256(text: str, truncate: int = 0) -> str:
 
 # ── Wiki helpers ───────────────────────────────────────────────────────
 
-def extract_wikilinks(content: str, unique: bool = False) -> list[str]:
-    """Extract all [[WikiLink]] targets from page content.
+def wikilink_refs(content: str):
+    """Yield (page, heading) including local anchors and escaped table aliases."""
+    for target in re.findall(r"\[\[([^\]\n]+)\]\]", content):
+        page, _, heading = target.partition("|")[0].rstrip("\\").partition("#")
+        yield page.strip().removesuffix(".md"), heading.strip()
 
-    Args:
-        unique: Deduplicate results (used by build_graph.py).
-    """
-    links = re.findall(r"\[\[([^\]]+)\]\]", content)
-    return list(set(links)) if unique else links
+
+def extract_wikilinks(content: str, unique: bool = False) -> list[str]:
+    """Resolve page names for graph, lint and ingest; headings aren't nodes."""
+    links = [Path(page).name for page, _ in wikilink_refs(content) if page]
+    return list(dict.fromkeys(links)) if unique else links
+
+
+def index_entries(content: str, pages: list[Path]):
+    """Share relative Markdown and Obsidian index targets across health and query."""
+    for title, href in re.findall(r"\[([^\]\n]+)\]\(([^)\n]+\.md)\)", content):
+        yield title, unquote(href)
+    by_name = {p.stem: p.relative_to(WIKI_DIR).as_posix() for p in pages}
+    for page, _ in wikilink_refs(content):
+        if page and f"{page}.md" not in _META_EXCLUDE:
+            yield Path(page).name, by_name.get(page, f"{page}.md")
+
+
+def known_names(pages: list[Path]) -> set[str]:
+    """Control pages can be link targets without becoming content nodes."""
+    return {p.stem.casefold() for p in pages} | {
+        Path(name).stem for name in _META_EXCLUDE if (WIKI_DIR / name).is_file()
+    }
 
 
 def all_wiki_pages(extra_exclude: set[str] | None = None) -> list[Path]:
@@ -108,15 +145,13 @@ def all_wiki_pages(extra_exclude: set[str] | None = None) -> list[Path]:
         extra_exclude: Additional filenames to skip (e.g. {"health-report.md"}).
     """
     exclude = _META_EXCLUDE | (extra_exclude or set())
-    return [p for p in WIKI_DIR.rglob("*.md") if p.name not in exclude]
+    return [p for p in WIKI_DIR.rglob("*.md")
+            if p.name not in exclude and p.is_file() and p.resolve().is_relative_to(WIKI_DIR.resolve())]
 
 
 def append_log(entry: str):
-    """Prepend a log entry to wiki/log.md (newest-first).
-
-    Creates the file with a standard header if it doesn't exist.
-    Preserves the prepend semantics used by ingest.py, query.py, and lint.py.
-    """
+    """Append a log entry, preserving previous records."""
+    require_editable(LOG_FILE)
     entry_text = entry.strip()
 
     if not LOG_FILE.exists():

@@ -1,5 +1,11 @@
 # LLM Wiki Agent
 
+## 游戏设计分支
+
+在包含 `raw/`、`wiki/`、`AGENTS.md` 和 `tools/` 的工作目录打开 Codex。把设计笔记放入 `raw/`，先说「预演入库 raw/」，再说「入库 raw/，完成跨案例比较、概念提炼和复核」。从 `wiki/overview.md` 按设计问题阅读，沿比较表中的编号回到原文证据。
+
+[游戏设计工作流](docs/game-design.md) 由当前对话中的 agent 执行。用 `python3 -B tools/check.py --plan` 查看原稿变化和受影响的页面，用 `python3 -B tools/check.py` 校验证据。无需向其他服务发送笔记。下文的通用 API 入库脚本面向单篇资料，不能替代这里的跨案例分析。
+
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **A coding agent skill.** Drop source documents into `raw/` and tell the agent to ingest them — it reads them, extracts knowledge, and builds a persistent interlinked wiki. Every new source makes the wiki richer. You never write it.

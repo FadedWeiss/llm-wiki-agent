@@ -1,5 +1,7 @@
 Ingest a source document into the LLM Wiki.
 
+游戏设计资料按 `docs/game-design.md` 执行整批跨案例比较与概念归纳，跳过下方通用单篇流程。
+
 Usage: /wiki-ingest $ARGUMENTS
 
 $ARGUMENTS should be the path to a file in raw/, e.g. `raw/articles/my-article.md`

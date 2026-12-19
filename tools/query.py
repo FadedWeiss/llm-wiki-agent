@@ -23,19 +23,38 @@ from datetime import date
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from tools._utils import (
     REPO_ROOT, WIKI_DIR, INDEX_FILE, LOG_FILE, SCHEMA_FILE,
-    read_file, write_file, call_llm, append_log,
+    read_file, write_file, call_llm, append_log, index_entries, all_wiki_pages, require_editable,
 )
+
+
+def wiki_file(path: Path) -> bool:
+    return path.suffix == ".md" and path.is_file() and path.resolve().is_relative_to(WIKI_DIR.resolve())
 
 
 def find_relevant_pages(question: str, index_content: str) -> list[Path]:
     """Extract linked pages from index that seem relevant to the question.
     Uses character-level matching for CJK compatibility."""
-    md_links = re.findall(r'\[([^\]]+)\]\(([^)]+)\)', index_content)
+    md_links = index_entries(index_content, all_wiki_pages())
     question_lower = question.lower()
     relevant = []
+    exact = []
 
     for title, href in md_links:
         title_lower = title.lower()
+        p = WIKI_DIR / href
+        if not wiki_file(p) or p in exact:
+            continue
+        # The design workflow stores search aliases as a JSON array in frontmatter.
+        aliases = re.search(r"^aliases:[ \t]*(\[.*\])$", read_file(p).split("\n---", 1)[0], re.M)
+        try:
+            names = json.loads(aliases[1]) if aliases else []
+        except ValueError:
+            names = []
+        if title_lower in question_lower or any(
+            isinstance(name, str) and name and name.lower() in question_lower for name in names
+        ):
+            exact.append(p)
+            continue
         # For CJK: check if any 2+ char substring of the title appears in question
         has_cjk = any('\u4e00' <= ch <= '\u9fff' for ch in title)
         if has_cjk:
@@ -49,10 +68,9 @@ def find_relevant_pages(question: str, index_content: str) -> list[Path]:
             # Latin: original word-based match (lowered threshold to >2)
             matched = any(word in question_lower for word in title_lower.split() if len(word) > 2)
 
-        if matched:
-            p = WIKI_DIR / href
-            if p.exists() and p not in relevant:
-                relevant.append(p)
+        if matched and p not in relevant:
+            relevant.append(p)
+    relevant = list(dict.fromkeys(exact + relevant))
 
     # Also try graph-based expansion: find neighbors of matched pages
     graph_json = REPO_ROOT / "graph" / "graph.json"
@@ -67,16 +85,16 @@ def find_relevant_pages(question: str, index_content: str) -> list[Path]:
                         neighbors.add(edge['to'])
                     elif edge['to'] in page_ids:
                         neighbors.add(edge['from'])
-            for nid in neighbors:
+            for nid in sorted(neighbors):
                 np = WIKI_DIR / f"{nid}.md"
-                if np.exists() and np not in relevant:
+                if wiki_file(np) and np not in relevant:
                     relevant.append(np)
         except (json.JSONDecodeError, KeyError):
             pass
 
     # Always include overview
     overview = WIKI_DIR / "overview.md"
-    if overview.exists() and overview not in relevant:
+    if wiki_file(overview) and overview not in relevant:
         relevant.insert(0, overview)
     return relevant[:15]  # cap to avoid context overflow
 
@@ -103,7 +121,7 @@ def query(question: str, save_path: str | None = None):
         raw = re.sub(r"\s*```$", "", raw)
         try:
             paths = json.loads(raw)
-            relevant_pages = [WIKI_DIR / p for p in paths if (WIKI_DIR / p).exists()]
+            relevant_pages = [WIKI_DIR / p for p in paths if wiki_file(WIKI_DIR / p)]
         except (json.JSONDecodeError, TypeError):
             pass
 
@@ -148,6 +166,8 @@ Write a well-structured markdown answer with headers, bullets, and [[wikilink]] 
             save_path = f"syntheses/{slug}.md"
 
         full_save_path = WIKI_DIR / save_path
+        require_editable(INDEX_FILE)
+        require_editable(LOG_FILE)
         frontmatter = f"""---
 title: "{question[:80]}"
 type: synthesis
@@ -169,7 +189,7 @@ last_updated: {today}
             index_content = syntheses_pattern.sub(lambda m: f"## Syntheses\n{entry}\n", index_content, count=1)
         else:
             index_content += f"\n\n## Syntheses\n{entry}\n"
-        INDEX_FILE.write_text(index_content, encoding="utf-8")
+        write_file(INDEX_FILE, index_content)
         print(f"  indexed: {save_path}")
 
     # Append to log

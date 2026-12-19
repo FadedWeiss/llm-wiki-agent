@@ -16,7 +16,7 @@ from pathlib import Path
 
 # Bootstrap shared utilities
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from tools._utils import REPO_ROOT, WIKI_DIR, call_llm, all_wiki_pages
+from tools._utils import REPO_ROOT, WIKI_DIR, call_llm, all_wiki_pages, write_file
 from tools.lint import find_missing_entities
 
 ENTITIES_DIR = WIKI_DIR / "entities"
@@ -93,7 +93,7 @@ Write a comprehensive paragraph defining what `{entity}` means in the context of
             if not str(out_path.resolve()).startswith(str(ENTITIES_DIR.resolve())):
                 print(f" [!] Skipping unsafe path for entity: {entity}")
                 continue
-            out_path.write_text(result, encoding="utf-8")
+            write_file(out_path, result)
             print(f" -> Saved to {out_path.relative_to(REPO_ROOT)}")
         except Exception as e:
             print(f" [!] Failed to generate {entity}: {e}")

@@ -1,5 +1,7 @@
 Health-check the LLM Wiki for issues.
 
+游戏设计资料先按 `docs/game-design.md` 核对证据与概念边界。使用当前对话复核，只报告问题。
+
 Usage: /wiki-lint
 
 Follow the Lint Workflow defined in CLAUDE.md:
