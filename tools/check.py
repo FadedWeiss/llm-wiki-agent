@@ -39,12 +39,13 @@ def scalar(value: str) -> str:
     return value.strip("'")
 
 
-def evidence_lines(body: str, original: str) -> str:
+def evidence_lines(body: str, original: str, lines: list[str] | None = None) -> str:
     """Support section-only references and a stricter optional line locator."""
     match = LOCATOR.search(body.split("原文摘录：", 1)[0])
     if not match:
         return original
-    lines = original.splitlines()
+    if lines is None:
+        lines = original.splitlines()
     selected = []
     for part in re.split("[、,，]", match[1]):
         span = re.fullmatch(r"(\d+)(?:\s*[-–]\s*(\d+))?", part.strip())
@@ -87,10 +88,12 @@ def source_evidence(path: Path, text: str, meta: dict, errors: list[str],
     counts["rules"] += len(ids)
     if re.search(r"^原文摘录：", sections[0], re.M):
         errors.append(f"{name} 有摘录未归入规则")
+    # Research sources may have hundreds of records in one raw file.
+    lines = original.splitlines()
     for num, body in zip(ids, sections[2::2]):
         quotes = re.findall(r"^原文摘录：(.*)$", body, re.M)
         counts["quotes"] += len(quotes)
-        evidence = evidence_lines(body, original)
+        evidence = evidence_lines(body, original, lines)
         if not quotes or any(not q.strip() or q not in evidence for q in quotes):
             errors.append(f"{name}#{num} 缺少逐字匹配的摘录或行号不符")
     return rel, set(ids)
@@ -174,7 +177,7 @@ def check_matrices(name: str, text: str, rules: dict[str, set[str]], errors: lis
     return total
 
 
-def audit(pages: dict[str, Path], texts: dict[str, str], errors: list[str]) -> dict:
+def audit(pages: dict[str, Path], texts: dict[str, str], errors: list[str], *, include_health=False) -> dict:
     # A second read by health.py must not follow a rejected link or re-open bad input.
     readable = not errors
     counts = Counter(pages=len(pages))
@@ -245,13 +248,16 @@ def audit(pages: dict[str, Path], texts: dict[str, str], errors: list[str]) -> d
     files, empty, _ = raw_files(errors)
     for rel in sorted(files.keys() - origins.keys() - set(empty)):
         errors.append(f"待入库 {rel}")
+    result = dict(counts=counts, errors=errors)
     if readable:
         health = run_health()
+        if include_health:
+            result["health"] = health
         for issue in health["empty_files"] + health["log_coverage"]:
             errors.append(f"空页、残页或缺少入库日志 {issue['path']}")
         for problem, paths in health["index_sync"].items():
             errors.extend(f"{problem} {path}" for path in paths)
-    return dict(counts=counts, errors=errors)
+    return result
 
 
 def main() -> int:

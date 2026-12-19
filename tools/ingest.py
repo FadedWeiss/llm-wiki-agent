@@ -8,6 +8,7 @@ Usage:
     python tools/ingest.py report.pdf                  # auto-converts to .md
     python tools/ingest.py slides.pptx notes.docx       # batch, mixed formats
     python tools/ingest.py raw/mixed/ --no-convert      # skip auto-conversion
+    python tools/ingest.py --research note.md          # local preview, add --apply to ingest
     python tools/ingest.py --validate-only              # run validation only
 
 Supported formats (auto-converted via markitdown):
@@ -151,11 +152,22 @@ def convert_to_md(source: Path) -> str:
     return result.text_content
 
 
+def is_research_path(path: Path) -> bool:
+    directory = REPO_ROOT / "raw" / "公开研究"
+    return path.absolute().is_relative_to(directory) or path.resolve().is_relative_to(directory.resolve())
+
+
 def ingest(source_path: str, auto_convert: bool = True):
     source = Path(source_path)
     if not source.exists():
         print(f"Error: file not found: {source_path}")
         sys.exit(1)
+
+    if is_research_path(source):
+        from tools.research import main
+        if main(["--apply", str(source)]):
+            raise ValueError(f"公开研究稿入库失败 {source}")
+        return
 
     # Auto-convert non-markdown files
     if source.suffix.lower() != ".md":
@@ -296,6 +308,10 @@ Return ONLY a valid JSON object with these fields (no markdown fences, no prose 
 
 
 if __name__ == "__main__":
+    if "--research" in sys.argv[1:]:
+        from tools.research import main
+        sys.exit(main([a for a in sys.argv[1:] if a != "--research"]))
+
     # Handle --validate-only flag
     if len(sys.argv) == 2 and sys.argv[1] == "--validate-only":
         print("Running wiki validation (no ingest)...\n")
@@ -320,12 +336,15 @@ if __name__ == "__main__":
             print("All pages are indexed.")
         sys.exit(int(bool(unindexed_all or result["broken_links"])))
 
+    if any(a.startswith("--") and a != "--no-convert" for a in sys.argv[1:]):
+        sys.exit("Unknown option. Use --research to preview, apply or verify public research locally.")
     # Parse flags
     no_convert = "--no-convert" in sys.argv
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
 
     if not args:
         print("Usage: python tools/ingest.py <path-to-source> [path2 ...] [dir1 ...]")
+        print("       python tools/ingest.py --research note.md [--apply | --verify]")
         print("       python tools/ingest.py --validate-only")
         print("       python tools/ingest.py --no-convert  # skip auto-conversion of non-.md files")
         print(f"\nSupported formats: {', '.join(sorted(ALL_SUPPORTED_EXTENSIONS))}")
@@ -364,6 +383,13 @@ if __name__ == "__main__":
         print("Error: no supported files found to ingest.")
         print(f"Supported formats: {', '.join(sorted(ALL_SUPPORTED_EXTENSIONS))}")
         sys.exit(1)
+
+    research = [p for p in unique_paths if is_research_path(p)]
+    if research:
+        if len(research) != len(unique_paths):
+            sys.exit("公开研究与普通原稿请分批处理，未调用外部模型。")
+        from tools.research import main
+        sys.exit(main(["--apply", *map(str, research)]))
 
     if len(unique_paths) > 1:
         print(f"Batch mode: found {len(unique_paths)} files to ingest.")

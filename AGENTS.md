@@ -4,6 +4,8 @@
 
 用简体中文回答。本分支的游戏策划、玩法笔记和未指定领域的「入库 / ingest、预演、查询、复核」先读并执行 [游戏设计工作流](docs/game-design.md)。在用户指定的实验库中工作，以含 `raw/` 和 `wiki/` 的工作目录为准，不能沿工具软链接切回代码仓库写数据。这个工作流优先于下方通用的单篇摘要、自动建实体、命名和保存建议。其他领域保留通用流程。
 
+用户要按游戏名查公开资料、做游戏机制拆解并建档或补证时，先执行 [公开资料研究](docs/public-research.md)。游戏研究中续发名单也沿用此流程。先查本地版本、别名和已有证据，再按需取材。研究入库可新增 `raw/公开研究/` 中的原稿，禁止覆盖原稿。每批编译后继续按游戏设计工作流归纳，单纯查询或预演保持只读。
+
 This wiki is maintained entirely by your coding agent. No API key or Python scripts needed — just open this repo in Codex, OpenCode, or any agent that reads this file, and talk to it.
 
 ## How to Use

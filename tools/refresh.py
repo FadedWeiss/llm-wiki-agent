@@ -91,6 +91,9 @@ def refresh_page(wiki_page: Path, raw_path: Path) -> bool:
     if not raw_path.resolve().is_relative_to(RAW_DIR.resolve()):
         raise ValueError(f"Source outside raw: {raw_path}")
     content = read_file(wiki_page)
+    if raw_path.resolve().is_relative_to((RAW_DIR / "公开研究").resolve()):
+        print(f"保留 {wiki_page.name}。用 python3 -B tools/ingest.py --research 预览变动及引用页。")
+        return False
     if is_protected(content) or re.search(r"^source_sha256:", content, re.M):
         print(f"保留 {wiki_page.name}。用 tools/check.py --plan 查看依赖，在对话中复核并入库。")
         return False

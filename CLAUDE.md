@@ -2,6 +2,8 @@
 
 游戏设计分支默认用简体中文。对游戏资料的入库、预演、查询和复核，先读 `docs/game-design.md`，以该流程为准。使用当前实验库的 `raw/` 与 `wiki/`。下方通用流程供其他领域使用。
 
+用户要按游戏名查公开资料、做游戏机制拆解并建档或补证时，先执行 [公开资料研究](docs/public-research.md)。游戏研究中续发名单也沿用此流程。先查本地版本、别名和已有证据，再按需取材。研究入库可新增 `raw/公开研究/` 中的原稿，禁止覆盖原稿。每批编译后继续按游戏设计工作流归纳，单纯查询或预演保持只读。
+
 This wiki is maintained entirely by Claude Code. No API key or Python scripts needed — just open this repo in Claude Code and talk to it.
 
 ## Slash Commands (Claude Code)

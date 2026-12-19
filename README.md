@@ -6,6 +6,8 @@
 
 [游戏设计工作流](docs/game-design.md) 由当前对话中的 agent 执行。用 `python3 -B tools/check.py --plan` 查看原稿变化和受影响的页面，用 `python3 -B tools/check.py` 校验证据。无需向其他服务发送笔记。下文的通用 API 入库脚本面向单篇资料，不能替代这里的跨案例分析。
 
+**按名字研究游戏**　可以直接说「按公开资料拆解《游戏名》，增量入库」。[公开资料研究](docs/public-research.md) 覆盖辨认版本、检索、核对实机、记录来源、增量交付与补证。对话中的 agent 负责搜集、写稿与比较。用 `python3 -B tools/ingest.py --research --brief "游戏名"` 只读查询已有资料。使用 `--research 稿件.md` 预演，追加 `--apply` 才会导入。该入口只需 Python 标准库，视频抽帧另需 FFmpeg 和 ffprobe。
+
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **A coding agent skill.** Drop source documents into `raw/` and tell the agent to ingest them — it reads them, extracts knowledge, and builds a persistent interlinked wiki. Every new source makes the wiki richer. You never write it.
