@@ -80,6 +80,17 @@ class ResearchTest(unittest.TestCase):
         self.assertFalse(json.loads(self.cli("--apply"))["files"])
         self.assertEqual(written, self.snapshot())
 
+    def test_conflict_within_one_release(self):
+        draft = SAMPLE.replace("源码", "配置").replace("## 待核", """- A03 胜线｜分歧｜S@位置｜两处所需比例不同。
+## 待核""")
+        for loc in ("设置.xml:2-8；S@提示.csv:2", "设置.xml:2-8；S@设置.xml:9", "2–8；S@9"):
+            with self.subTest(loc=loc):
+                parse(draft.replace("位置", loc).encode())
+        for loc in ("2", "2–8；S@8-10", "设置.xml:2；S@./设置.xml:2",
+                    "设置.xml:2；S@2", "设置.xml:2；S@../提示.csv:3", "2-1；S@4"):
+            with self.subTest(loc=loc), self.assertRaises(ValueError):
+                parse(draft.replace("位置", loc).encode())
+
     def test_two_sections_in_one_manual_and_compact_tables(self):
         note = SAMPLE.replace("## 待核", """- A03 例外｜分歧｜M@3§甲；M@3§乙｜两节给出不同的入账条件。
 ## 待核""").replace("源码", "配置").replace("S@2-4", "S@表.ini:5；S@表.ini:8；S@另一表.ini:9")
@@ -194,6 +205,35 @@ class ResearchTest(unittest.TestCase):
         with (self.wiki / "overview.md").open("a") as f:
             f.write("\n[[测试甲研究证据#A99]]\n")
         self.assertIn("无效锚点", self.cli("--verify", ok=False))
+
+    def test_documented_patch_does_not_require_video_or_invented_followup(self):
+        draft = """# 测试甲
+版本：测试修订版
+查阅：2026-01-01
+别名：无
+导读：只说明本版修过什么。
+关联：无
+## 资料
+- [P](https://example.org/notes) 补丁｜版本公告
+## 商路
+> 仓库易主还会冻结车辆吗？
+- A01 商路修复｜明示｜P@商路修复｜公告列出修复仓库易主时商车冻结的问题。
+## 待核
+- 无
+"""
+        self.note.write_text(draft)
+        result = json.loads(self.cli(self.note, "--apply"))
+        counts = result["counts"]["测试甲"]
+        self.assertTrue(result["applied"])
+        self.assertIn("缺视频画面观察", counts["limitations"])
+        self.assertEqual(counts["open_questions"], 0)
+        self.assertIn("## 待核\n\n- 无\n", self.design.read_text())
+        self.assertFalse(json.loads(self.cli("--verify"))["files"])
+        self.assertTrue(json.loads(self.cli("--verify", "--strict", ok=False))["blocked"])
+        for invalid in (draft + "- 仍有疑问\n", draft.split("## 待核")[0],
+                        draft.replace("｜明示｜", "｜观察｜")):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                parse(invalid.encode())
 
     def test_mixed_inputs_and_weak_evidence(self):
         self.stored.parent.mkdir()

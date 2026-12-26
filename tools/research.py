@@ -108,6 +108,30 @@ def citations(refs, spec):
         yield media, f"[{code} · {loc}]({url})"
 
 
+def distinct_passages(media: str, refs: str) -> bool:
+    """A conflict within one source needs different sections or disjoint file spans."""
+    locators = [item.partition("@")[2] for item in refs.split("；")]
+    if len(locators) < 2:
+        return False
+    if media not in {"配置", "源码"}:
+        return all(loc.partition("§")[2].strip() for loc in locators)
+    spans = []
+    for loc in locators:
+        name, sep, lines = loc.rpartition(":")
+        path = Path(name)
+        match = re.fullmatch(r"([1-9]\d*)(?:[–-]([1-9]\d*))?", lines)
+        if (not match or (sep and (not path.name or path.is_absolute() or ".." in path.parts
+                                   or "\\" in name or ":" in name))):
+            return False
+        start, end = int(match[1]), int(match[2] or match[1])
+        if start > end:
+            return False
+        spans.append((unicodedata.normalize("NFC", str(path)).casefold(), start, end))
+    if any(p == "." for p, _, _ in spans) and not all(p == "." for p, _, _ in spans):
+        return False
+    return len({p for p, _, _ in spans}) > 1 or min(s[2] for s in spans) < max(s[1] for s in spans)
+
+
 def parse(data: bytes) -> Note:
     lines = data.decode("utf-8-sig").splitlines()
     require(lines and re.fullmatch(r"# [\w ·（）()：+.,'’—-]{1,80}", lines[0]), "首行应为 # 游戏短名")
@@ -167,10 +191,8 @@ def parse(data: bytes) -> Note:
             ids = {x.partition("@")[0] for x in refs.split("；")}
             require(kind != "观察" or origins & (VIDEO | {"截图"}), f"{err} 观察缺少画面")
             require(kind != "明示" or origins & {"手册", "开发", "配置", "源码", "补丁"}, f"{err} 明示缺少一手资料")
-            require(kind != "分歧" or len(ids) > 1 or (
-                len(refs.split("；")) >= 2 and all("§" in v and v.partition("§")[2].strip()
-                                                 for v in refs.split("；"))),
-                f"{err} 分歧须列双方，同一资料内请分别定位到小节")
+            require(kind != "分歧" or len(ids) > 1 or distinct_passages(next(iter(origins)), refs),
+                    f"{err} 分歧须列双方，同一资料内请分别定位到小节或配置、源码的不同行段")
             used.update(ids)
             seen.add(key)
             note.sections[section].append(Rule(no, key, title, kind, refs, claim))
@@ -188,7 +210,11 @@ def parse(data: bytes) -> Note:
     require("关键选择" not in headings or note.decisions, f"{name} 关键选择为空")
     require(note.sections and all(note.sections.values()) and note.sections.keys() == note.questions.keys(),
             f"{name} 每个系统需要设计问题和至少一项机制")
-    require(note.gaps and used == note.refs.keys(), f"{name} 缺待核问题或有未引用资料 {sorted(note.refs.keys()-used)}")
+    require(note.gaps, f"{name} 请列出待核问题，无待核项时在末节单列「- 无」")
+    if any(gap.strip() == "无" for gap in note.gaps):
+        require(len(note.gaps) == 1, f"{name} 待核的「无」不能与其他条目并列")
+        note.gaps.clear()
+    require(used == note.refs.keys(), f"{name} 有未引用资料 {sorted(note.refs.keys()-used)}")
     return note
 
 
@@ -255,7 +281,7 @@ def render(note: Note, day: str) -> dict[Path, str]:
             original += f"\n## {row.key}\n\n**{row.title}**　{row.kind} · [[{note.design}#{section}|{section}]]\n\n{links}\n\n"
             original += f"原稿第 {row.line} 行\n\n原文摘录：{row.claim}\n"
             design += f"**{row.title}**　{row.claim} [[{note.source}#{row.key}|{row.kind} {row.key}]]\n\n"
-    design += "## 待核\n\n" + "".join(f"- {q}\n" for q in note.gaps)
+    design += "## 待核\n\n" + "".join(f"- {q}\n" for q in (note.gaps or ["无"]))
     if fields["关联"] != "无":
         design += "\n## 回到设计问题\n\n" + " · ".join(f"[[{n}]]" for n in fields["关联"].split("、")) + "\n"
     return {WIKI_DIR / "sources" / (note.source + ".md"): seal(original),
@@ -603,7 +629,7 @@ def main(argv=None):
     ap.add_argument("--apply", action="store_true", help="写入新增原稿和对应的 Wiki 页面")
     ap.add_argument("--accept-revision", action="store_true", help="核对影响后允许重编已有的受管页面")
     ap.add_argument("--verify", action="store_true", help="对已有稿件检查是否仍需更新")
-    ap.add_argument("--strict", action="store_true", help="完整研究须同时有图文、实机观察和关键选择")
+    ap.add_argument("--strict", action="store_true", help="可选，逐稿加查图文或配置、实机观察和关键选择是否同时存在。此项不判定作品完成度")
     ap.add_argument("--evidence", type=Path, help="另核本地 JSON 证据表中的行号、页码、时间窗或定位词")
     args = ap.parse_args(argv)
     try:
