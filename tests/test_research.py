@@ -1,4 +1,5 @@
 """Offline integration coverage, with tools/ linked exactly like a private vault."""
+import csv
 import json
 import shutil
 import subprocess
@@ -360,6 +361,128 @@ class ResearchTest(unittest.TestCase):
         cfg.write_text(json.dumps({"测试甲": {"S": {"file_lines": {"../test.ini": 4}}}}))
         self.cli("--evidence", cfg, self.note, ok=False)
 
+    def test_archive_only_keeps_recheckable_metadata(self):
+        self.note.write_text(SAMPLE.replace("源码", "配置").replace("S@2-4", "S@a.ini:2-4"))
+        self.cli(self.note, "--apply")
+        data = self.root / "local"
+        data.mkdir()
+        (data / "a.ini").write_text("1\n2\n3\nprivate-text")
+        (data / "other.ini").write_text("unrelated")
+        (data / "manual").write_text("2–3 private-text")
+        mapping = {"测试甲": {"S": {"root": "local"}, "M": {"find": "local/manual"},
+                              "V": {"windows": [[63, 66]]}}}
+        manifest = self.root / "full.json"
+        manifest.write_text(json.dumps(mapping))
+        before = self.snapshot()
+        dest = self.root / "audit"
+        args = ["--out", dest, manifest]
+        self.cli(*args, tool="research_archive")
+        self.assertIn("已存在", self.cli(*args, tool="research_archive", ok=False))
+        self.cli("--out", self.raw / "audit", manifest, tool="research_archive", ok=False)
+        self.cli("--out", self.root / "repeat", manifest, manifest, tool="research_archive", ok=False)
+        self.assertFalse((self.root / "repeat").exists())
+        self.assertEqual(before, self.snapshot())
+        shutil.rmtree(data)
+        offline = dest / "evidence.json"
+        self.assertEqual(json.loads(offline.read_text())["测试甲"],
+                         {"S": {"file_lines": {"a.ini": 4}}, "V": {"windows": [[63, 66]]}})
+        report = json.loads(self.cli("--verify", "--evidence", offline))["locations"]["测试甲"]
+        self.assertEqual((report["manual"], report["checked"]), ({"M": 1}, 2))
+        for p in dest.rglob("*.json"):
+            self.assertNotIn("private-text", p.read_text())
+            self.assertNotIn("other.ini", p.read_text())
+
+    def test_archive_combines_maps_and_rejects_changed_images(self):
+        self.cli(self.note, "--apply")
+        second = self.root / "second.md"
+        second.write_text(SAMPLE.replace("测试甲", "测试乙"))
+        self.cli(second, "--apply")
+        work = self.root / "work"
+        work.mkdir()
+        (work / "original").write_text("a\nb\nc\nd")
+        sheet = {"start": "01:04", "end": "01:05", "sampled": ["01:04", "01:04.5"],
+                 "source": {"url": "https://www.bilibili.com/video/example/?p=2"},
+                 "file": "sensitive-name.mp4", "caption": "private-text"}
+        (work / "frame.json").write_text(json.dumps(sheet))
+        first = work / "one.json"
+        first.write_text(json.dumps({"测试甲": {"S": {"text": "original"},
+                                              "V": {"frames": ["frame.json"]}}}))
+        other = self.root / "two.json"
+        other.write_text(json.dumps({"测试乙": {"M": {"pages": 3}}}))
+        output = self.root / "new"
+        args = ["--out", output, first, other]
+        image = work / "frame.jpg"
+        image.write_bytes(b"unexpected")
+        self.assertIn("指纹", self.cli(*args, tool="research_archive", ok=False))
+        self.assertFalse(output.exists())
+        image.unlink()
+        result = json.loads(self.cli(*args, tool="research_archive"))
+        self.assertEqual(result, {"notes": 2, "checked": 3, "offline": 3})
+        shutil.rmtree(work)
+        move = self.root / "moved"
+        output.rename(move)
+        self.cli("--verify", "--strict", "--evidence", move / "evidence.json")
+        frame = next((move / "frames").iterdir()).read_text()
+        self.assertNotIn("sensitive-name", frame)
+        self.assertNotIn("private-text", frame)
+
+    def test_game_archive_filters_mixed_manifests_and_checks_supplements(self):
+        another = self.root / "another.md"
+        another.write_text(SAMPLE.replace("测试甲", "同名续作").replace("用例甲", "续作"))
+        extra = self.root / "extra.md"
+        extra.write_text(SAMPLE.replace("# 测试甲", "# 独立短名\n补充：测试甲")
+                         .replace("送货｜", "=1+2｜").replace("用例甲", "补编"))
+        self.cli(self.note, another, extra, "--apply")
+        (self.wiki / "concepts").mkdir(exist_ok=True)
+        (self.wiki / "concepts" / "新概念.md").write_text("[[测试甲研究证据#A01|证据]]\n")
+        (self.wiki / "syntheses" / "新问题-比较.md").write_text(
+            "| [[独立短名研究证据#A02\\|证据]] | [[测试甲研究证据#B99]] |\n")
+        mixed, supplement = self.root / "mixed.json", self.root / "extra.json"
+        mixed.write_text(json.dumps({"测试甲": {"M": {"pages": 3}}, "同名续作": {"S": {"text": "无原件"}}}))
+        supplement.write_text(json.dumps({"独立短名": {"M": {"pages": 4}}}))
+        out = self.root / "result"
+        args = ["--out", out, "--game", "用例甲", mixed]
+        self.assertIn("缺少证据表", self.cli(*args, tool="research_archive", ok=False))
+        self.assertFalse(out.exists())
+        self.assertIn("唯一匹配", self.cli("--out", out, "--game", "测试", mixed,
+                                          tool="research_archive", ok=False))
+        self.cli(*args, supplement, tool="research_archive")
+        self.assertEqual(set(json.loads((out / "evidence.json").read_text())), {"测试甲", "独立短名"})
+        summary = json.loads((out / "report.json").read_text())
+        self.assertEqual(summary["coverage"], {"sections": 2, "explicit": 2, "observed": 2,
+                                                "comparisons": 1, "concepts": 1})
+        with (out / "来源与定位.tsv").open(encoding="utf-8-sig") as f:
+            rows = list(csv.DictReader(f, delimiter="\t"))
+        self.assertEqual(len(rows), 6)
+        self.assertEqual({r["作品"] for r in rows}, {"测试甲"})
+        self.assertIn("'=1+2", {r["机制"] for r in rows})
+        self.assertTrue(any(r["跳转地址"].endswith("&t=64") for r in rows))
+        with (out / "章节覆盖.tsv").open(encoding="utf-8-sig") as f:
+            cover = {r["研究稿"]: r for r in csv.DictReader(f, delimiter="\t")}
+        self.assertEqual(cover["独立短名"]["比较页"], "新问题-比较")
+        self.assertEqual(cover["测试甲"]["比较页"], "")
+        self.assertEqual(cover["测试甲"]["概念页"], "新概念")
+
+    def test_all_frame_tables_are_checked_and_only_matching_crops_indexed(self):
+        self.cli(self.note, "--apply")
+        cfg = self.root / "map.json"
+        cfg.write_text(json.dumps({"测试甲": {"V": {"frames": ["a.json", "b.json", "c.json"]}}}))
+        sheet = {"start": "01:04", "end": "01:05", "sampled": ["01:04", "01:04.2"],
+                 "source": {"url": "https://www.bilibili.com/video/example/?p=2"}}
+        (self.root / "a.json").write_text(json.dumps(sheet))
+        (self.root / "b.json").write_text(json.dumps(dict(sheet, sampled=["01:04", "01:05"])))
+        (self.root / "c.json").write_text(json.dumps(dict(sheet, end="01:04.6")))
+        self.assertIn("时间戳越界", self.cli(self.note, "--evidence", cfg, ok=False))
+        (self.root / "b.json").write_text(json.dumps(dict(sheet, crop="80:40:21:11", columns=3, width=160)))
+        out = self.root / "result"
+        self.cli("--out", out, cfg, tool="research_archive")
+        with (out / "来源与定位.tsv").open(encoding="utf-8-sig") as f:
+            matches = next(r for r in csv.DictReader(f, delimiter="\t") if r["代号"] == "V")
+        sheets = [json.loads((out / name).read_text()) for name in matches["帧时间表"].split("；")]
+        self.assertEqual(len(sheets), 2)
+        self.assertEqual((sheets[1]["crop"], sheets[1]["columns"], sheets[1]["width"]), ("80:40:21:11", 3, 160))
+        self.assertEqual(len(list((out / "frames").glob("*.json"))), 3)
+
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "optional ffmpeg")
     def test_clip_timeline(self):
         self.assertEqual(clock("1:00:30"), 3630)
@@ -376,6 +499,47 @@ class ResearchTest(unittest.TestCase):
         self.cli(*args, "60:03", "--crop", "80:40:21:11", tool="research_frames")
         self.assertIn("裁切超出", self.cli(video, "outside.jpg", "--start", "0", "--end", "2",
                                        "--crop", "180:42:2:2", tool="research_frames", ok=False))
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "optional ffmpeg")
+    def test_clip_fractional_seek_excludes_decoder_lookahead(self):
+        video = self.root / "delayed.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=24:d=3",
+                        "-c:v", "mpeg4", "-bf", "2", str(video)], check=True, timeout=20)
+        result = json.loads(self.cli(video, "subsecond.jpg", "--start", "0.8", "--end", "2.25",
+                                     "--step", "0.05", "--columns", "6", tool="research_frames"))
+        pts = list(map(clock, result["sampled"]))
+        self.assertEqual(len(pts), 29)
+        self.assertEqual(result["missing"], 0)
+        self.assertEqual(pts, sorted(set(pts)))
+        self.assertTrue(all(clock("0.8") <= t < clock("2.25") for t in pts))
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "optional ffmpeg")
+    def test_overlapping_clips_use_local_coverage(self):
+        # A partial recording can still report the duration of the full program.
+        head, tail = self.root / "head.mkv", self.root / "tail.mkv"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=3",
+                        "-c:v", "ffv1", str(head)], check=True, timeout=20)
+        shutil.copy(head, tail)
+        manifest = self.root / "clips.json"
+        clips = [{"file": head.name, "offset": 62}, {"file": tail.name, "offset": "01:03"}]
+
+        def capture(ok=True):
+            manifest.write_text(json.dumps({"测试甲": {"V": {"clips": clips}}}))
+            result = self.cli("--batch", manifest, self.note, tool="research_frames", ok=ok)
+            if not ok:
+                return result
+            path = self.root / json.loads(result)["测试甲"]["V"]["frames"][0]
+            return json.loads(path.read_text())["file"]
+
+        self.assertEqual(capture(), tail.name)
+        clips[1]["duration"] = "00:01.8"
+        self.assertEqual(capture(), head.name)
+        clips[0]["duration"] = 2.5
+        self.assertIn("没有单个片段", capture(ok=False))
+        clips[1]["duration"] = 0
+        self.assertIn("时长", capture(ok=False))
+        clips[:] = [{"file": head.name, "offset": 61, "duration": 50}]
+        self.assertIn("没有单个片段", capture(ok=False))
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "optional ffmpeg")
     def test_clip_batch_and_frame_binding(self):

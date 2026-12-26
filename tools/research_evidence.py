@@ -17,7 +17,7 @@ def inside(base, name):
     return result
 
 
-def check_evidence(notes, manifest: Path):
+def check_evidence(notes, manifest: Path, *, frame_hits=None):
     """A trusted local map, kept outside the raw notes. Unmapped sources remain explicit."""
     mapping = json.loads(manifest.read_text(encoding="utf-8"))
     base = manifest.parent.resolve()
@@ -73,10 +73,15 @@ def check_evidence(notes, manifest: Path):
             if key == "frames":
                 if not isinstance(value, list) or not value or not all(isinstance(f, str) for f in value):
                     raise ValueError("需要帧表路径列表")
-                if not any(a <= first < last <= b and sum(first <= t < last for t in pts) >= 2
-                           for a, b, pts in (times(file, url) for file in value)):
+                # A matching first sheet must not hide a corrupt supplementary crop.
+                matches = []
+                for file in value:
+                    a, b, pts = times(file, url)
+                    if a <= first < last <= b and sum(first <= t < last for t in pts) >= 2:
+                        matches.append(file)
+                if not matches:
                     raise ValueError("单段帧表未覆盖所引区间或区间内不足两帧")
-                return key
+                return key, matches
             if (not isinstance(value, list) or not value
                     or not all(isinstance(pair, list) and len(pair) == 2 and
                                all(type(n) in {int, float} and math.isfinite(n) for n in pair)
@@ -110,7 +115,7 @@ def check_evidence(notes, manifest: Path):
                 raise ValueError("文本内找不到此定位词")
         else:
             raise ValueError("核对方式与资料类型不匹配")
-        return key
+        return key, []
 
     results = {}
     for note in notes:
@@ -129,7 +134,9 @@ def check_evidence(notes, manifest: Path):
                         continue
                     try:
                         if item not in seen:
-                            seen[item] = validate(spec[code], loc, note.refs[code][1], note.refs[code][0])
+                            seen[item], hits = validate(spec[code], loc, note.refs[code][1], note.refs[code][0])
+                            if hits and frame_hits is not None:
+                                frame_hits[note.name, item] = hits
                         verified[seen[item]] += 1
                     except (OSError, ValueError) as e:
                         raise ValueError(f"{note.name}#{rule.key} 第 {rule.line} 行 {item} · {e}") from e

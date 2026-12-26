@@ -91,7 +91,9 @@ def sheet(video, output, start, end, offset, step, width, columns, crop=None, *,
         raise ValueError(f"超出可用片段。该段结束于 {timestamp(length + offset)}")
     columns = min(columns, count)
     rows = (count + columns - 1) // columns
-    filters = (f"select='gte(t,selected_n*{step})',showinfo,{region}scale={width}:-2,"
+    # A decoder may emit frames past input -t. Only log frames in the requested tile.
+    filters = (f"select='lt(t,{end-start})*lt(selected_n,{count})*gte(t,selected_n*{step})',"
+               f"showinfo,{region}scale={width}:-2,"
                f"tile={columns}x{rows}:nb_frames={count}:padding=1")
     with tempfile.TemporaryDirectory() as tmp:
         staged = Path(tmp) / "sheet.jpg"
@@ -103,7 +105,7 @@ def sheet(video, output, start, end, offset, step, width, columns, crop=None, *,
         if not staged.is_file() or not times or len(times) > count or any(t < start or t >= end for t in times):
             raise ValueError("未获得可定位的画面，请核对视频时间轴")
         index = dict(file=video.name, start=timestamp(start), end=timestamp(end),
-                     offset=timestamp(offset), step=float(step), columns=columns,
+                     offset=timestamp(offset), step=float(step), columns=columns, width=width,
                      sampled=[timestamp(t) for t in times], missing=count-len(times))
         if crop:
             index["crop"] = crop
@@ -134,20 +136,33 @@ def batch(manifest, drafts, width=320, columns=4, step=Decimal("0.25")):
     mapping = json.loads(manifest.read_text(encoding="utf-8"))
     require(isinstance(mapping, dict), "请按短名、资料代号登记片段")
 
-    @lru_cache(maxsize=None)
-    def inspect(path):
-        return probe_video(path), fingerprint(path)
+    inspect = lru_cache(maxsize=None)(probe_video)
+    video_hash = lru_cache(maxsize=None)(fingerprint)
 
-    def capture(url, clips, a, b):
+    def segments(clips):
         require(isinstance(clips, list), "clips 应为片段列表")
+        result = []
         for clip in clips:
-            require(isinstance(clip, dict) and "file" in clip and not clip.keys() - {"file", "offset"},
-                    "需要本地片段 file 和可选的 offset")
+            require(isinstance(clip, dict) and "file" in clip
+                    and not clip.keys() - {"file", "offset", "duration"},
+                    "需要本地片段 file，可选 offset 和 duration")
             path = inside(base, clip["file"])
             start = clock(clip.get("offset", 0))
-            info, sha = inspect(path)
-            if not start <= a < b <= start + info[0]:
+            duration = clock(clip["duration"]) if "duration" in clip else None
+            require(duration is None or duration > 0, "可用片段时长必须为正")
+            result.append((start, duration, path))
+        # A partial MP4 can retain the duration of the whole recording. Prefer
+        # the closest preceding cut, preserving manifest order for equal starts.
+        return sorted(result, key=lambda segment: segment[0], reverse=True)
+
+    def capture(url, clips, a, b):
+        for start, duration, path in clips:
+            if start > a or (duration is not None and b > start + duration):
                 continue
+            info = inspect(path)
+            if b > start + info[0]:
+                continue
+            sha = video_hash(path)
             # Cover each cited span in one sheet, up to 48 frames per sheet.
             interval = max(step, Decimal(math.ceil((b-a)*1000/48)) / 1000)
             source = dict(url=url, sha256=sha)
@@ -178,12 +193,13 @@ def batch(manifest, drafts, width=320, columns=4, step=Decimal("0.25")):
                 continue
             clips = spec.get(key)
             require(isinstance(clips, dict) and set(clips) == {"clips"}, f"{note.name} 缺少录像片段 {key}")
+            candidates = segments(clips["clips"])
             spans = {item.split("@", 1)[1] for rows in note.sections.values() for r in rows
                      for item in r.refs.split("；") if item.startswith(key + "@")}
             sheets = []
             for span in sorted(spans):
                 m, s, n, t = map(int, TIME.fullmatch(span).groups())
-                sheets.append(capture(url, clips["clips"], m*60+s, n*60+t))
+                sheets.append(capture(url, candidates, m*60+s, n*60+t))
             spec[key] = {"frames": sheets}
     return {name: spec for name, spec in mapping.items() if name in seen}
 
@@ -218,7 +234,7 @@ def main():
         print(json.dumps(sheet(**vars(args)), ensure_ascii=False, indent=2))
         return 0
     except (ValueError, OSError, InvalidOperation, subprocess.SubprocessError) as e:
-        print(f"抽帧失败，需本机 FFmpeg 和 ffprobe。{e}", file=sys.stderr)
+        print(f"抽帧失败。{e}", file=sys.stderr)
         return 1
 
 
